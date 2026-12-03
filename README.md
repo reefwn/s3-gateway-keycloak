@@ -73,13 +73,22 @@ PostgreSQL StatefulSet, a migration gate, and a retained PostgreSQL PVC. It
 does not create Keycloak, HTTPS ingress/certificates, S3 buckets or policies,
 an IRSA IAM role, storage classes/PVs, backups, or Kubernetes Secrets.
 
-Build and publish the production image before installing the chart:
+Build and publish the production image before installing the chart. Published
+tags are multi-architecture manifests for `linux/amd64` and `linux/arm64`:
 
 ```sh
-docker build --target production -t reefwn/s3-gateway-keycloak:v1.1.3 .
-docker push reefwn/s3-gateway-keycloak:v1.1.3
+docker buildx create --name s3-multiarch --driver docker-container --use 2>/dev/null || docker buildx use s3-multiarch
+docker buildx build --target production \
+  --platform linux/amd64,linux/arm64 \
+  -t reefwn/s3-gateway-keycloak:v1.1.4 \
+  --push .
+docker buildx imagetools inspect reefwn/s3-gateway-keycloak:v1.1.4
 sh scripts/verify-production-image.sh
 ```
+
+For a single-platform local smoke test (does not push), run
+`docker build --target production -t reefwn/s3-gateway-keycloak:local .` and the
+verify script with `image_name=reefwn/s3-gateway-keycloak:local`.
 
 The chart requires a pre-created secret. Keep every value in a protected
 secret-management workflow or a local, access-restricted file; do not add
