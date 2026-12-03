@@ -28,6 +28,7 @@ import {
   type BrowserRow,
   type PageSize,
 } from "@/lib/objects/operator-index";
+import { InvalidRelativeObjectNameError, objectKeyUnderPrefix } from "@/lib/objects/keys";
 
 function rowSelectionLabel(row: BrowserRow): string {
   if (row.kind === "prefix") return row.name;
@@ -187,7 +188,11 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
     return (await response.json()) as OperatorListingPage;
   }
 
-  async function browse(bucket: string, nextPrefix = "") {
+  async function browse(
+    bucket: string,
+    nextPrefix = "",
+    options?: Readonly<{ keepStatusOnError?: boolean }>,
+  ): Promise<boolean> {
     listingRequest.current?.abort();
     const controller = new AbortController();
     listingRequest.current = controller;
@@ -209,8 +214,10 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
         continuationToken = page.nextContinuationToken;
       } while (continuationToken && !controller.signal.aborted);
       if (!controller.signal.aborted) setListing({ prefixes, objects });
+      return !controller.signal.aborted;
     } catch {
-      if (!controller.signal.aborted) setStatus("Could not load this bucket. Try again.");
+      if (!controller.signal.aborted && !options?.keepStatusOnError) setStatus("Could not load this bucket. Try again.");
+      return false;
     } finally {
       if (!controller.signal.aborted) setIsLoading(false);
     }
@@ -243,23 +250,38 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
     if (!selectedBucket) return;
     const form = new FormData(event.currentTarget);
     const file = form.get("file");
-    if (!(file instanceof File)) return;
+    if (!(file instanceof File)) {
+      setStatus("Choose a file to upload.");
+      return;
+    }
     if (file.size > 500 * 1024 * 1024) {
       setStatus("Files larger than 500 MiB cannot be uploaded.");
       return;
     }
     const requestedName = String(form.get("objectName") ?? "").trim();
-    form.set("key", `${prefix}${requestedName || file.name}`);
+    const relativeName = requestedName || file.name;
+    let uploadKey: string;
+    try {
+      uploadKey = objectKeyUnderPrefix(prefix, relativeName);
+    } catch (error) {
+      setStatus(error instanceof InvalidRelativeObjectNameError ? error.message : "Upload could not be completed. Try again.");
+      return;
+    }
+    form.set("listingPrefix", prefix);
+    form.set("key", uploadKey);
     form.set("action", "upload");
     form.set("overwrite", form.get("overwrite") === "on" ? "true" : "false");
 
     try {
       const response = await fetch(`/api/objects/${encodeURIComponent(selectedBucket)}`, { body: form, method: "POST" });
-      setStatus(response.ok ? "Upload completed." : await responseError(response, "Upload failed."));
-      if (response.ok) {
-        setUploadOpen(false);
-        await browse(selectedBucket, prefix);
+      if (!response.ok) {
+        setStatus(await responseError(response, "Upload failed."));
+        return;
       }
+      setUploadOpen(false);
+      setStatus("Upload completed.");
+      const refreshed = await browse(selectedBucket, prefix, { keepStatusOnError: true });
+      if (!refreshed) setStatus("Upload completed. Refresh the list to see the new file.");
     } catch {
       setStatus("Upload could not be completed. Try again.");
     }
@@ -269,16 +291,30 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
     event.preventDefault();
     if (!selectedBucket) return;
     const form = new FormData(event.currentTarget);
+    const folderName = String(form.get("folderName") ?? "").trim();
+    if (!folderName) {
+      setStatus("Enter a folder name.");
+      return;
+    }
     form.set("action", "create-prefix");
-    form.set("prefix", `${prefix}${String(form.get("folderName") ?? "")}`);
+    form.set("parentPrefix", prefix);
+    try {
+      form.set("prefix", objectKeyUnderPrefix(prefix, folderName));
+    } catch (error) {
+      setStatus(error instanceof InvalidRelativeObjectNameError ? error.message : "Folder creation failed.");
+      return;
+    }
 
     try {
       const response = await fetch(`/api/objects/${encodeURIComponent(selectedBucket)}`, { body: form, method: "POST" });
-      setStatus(response.ok ? "Folder created." : await responseError(response, "Folder creation failed."));
-      if (response.ok) {
-        setFolderOpen(false);
-        await browse(selectedBucket, prefix);
+      if (!response.ok) {
+        setStatus(await responseError(response, "Folder creation failed."));
+        return;
       }
+      setFolderOpen(false);
+      setStatus("Folder created.");
+      const refreshed = await browse(selectedBucket, prefix, { keepStatusOnError: true });
+      if (!refreshed) setStatus("Folder created. Refresh the list to see the new folder.");
     } catch {
       setStatus("Folder could not be created. Try again.");
     }
@@ -396,7 +432,11 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
                   {canWrite && (
                     <div className="flex flex-wrap gap-2">
                       <Dialog onOpenChange={setUploadOpen} open={uploadOpen}>
-                        <DialogTrigger asChild><Button><UploadIcon className="size-4" />Upload file</Button></DialogTrigger>
+                        <DialogTrigger asChild>
+                          <Button disabled={hasSearch} title={hasSearch ? "Open a folder from search results before uploading" : undefined}>
+                            <UploadIcon className="size-4" />Upload file
+                          </Button>
+                        </DialogTrigger>
                         <DialogContent>
                           <DialogHeader>
                             <DialogTitle>Upload object</DialogTitle>
@@ -409,8 +449,8 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
                             </div>
                             <div>
                               <label className="font-metadata mb-1.5 block text-xs uppercase tracking-[0.14em] text-muted-foreground" htmlFor="object-name">Object name</label>
-                              <Input id="object-name" aria-label="Object name" name="objectName" placeholder="Optional object name" />
-                              <p className="mt-1.5 text-xs leading-5 text-muted-foreground">Leave blank to keep the selected file name. Maximum size: 500 MiB.</p>
+                              <Input id="object-name" aria-label="Object name" name="objectName" placeholder="Optional file name" />
+                              <p className="mt-1.5 text-xs leading-5 text-muted-foreground">Filename only (no folders). Leave blank to use the selected file name. Maximum size: 500 MiB.</p>
                             </div>
                             <label className="text-xs leading-5 text-muted-foreground"><input className="mr-2" name="overwrite" type="checkbox" />I confirm replacement if this object already exists</label>
                             <DialogFooter>
@@ -421,7 +461,11 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
                         </DialogContent>
                       </Dialog>
                       <Dialog onOpenChange={setFolderOpen} open={folderOpen}>
-                        <DialogTrigger asChild><Button variant="outline"><FolderIcon className="size-4" />Create folder</Button></DialogTrigger>
+                        <DialogTrigger asChild>
+                          <Button disabled={hasSearch} title={hasSearch ? "Open a folder from search results before creating a folder" : undefined} variant="outline">
+                            <FolderIcon className="size-4" />Create folder
+                          </Button>
+                        </DialogTrigger>
                         <DialogContent>
                           <DialogHeader>
                             <DialogTitle>Create folder</DialogTitle>

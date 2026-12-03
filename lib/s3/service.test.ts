@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
   AllowedBucketError,
   ArchiveLimitError,
   InvalidArchiveSelectionError,
+  ObjectAlreadyExistsError,
   ObjectTooLargeError,
   PreviewNotSupportedError,
   createS3Service
@@ -89,6 +90,21 @@ describe("S3 service", () => {
 
     await service.putObject("reports", "reports/new.txt", Readable.from("data"), "text/plain", 4, true);
     expect((send.mock.calls.at(-1)?.[0] as PutObjectCommand).input).toMatchObject({ IfNoneMatch: undefined });
+  });
+
+  it("maps S3 precondition failures to an overwrite prompt error", async () => {
+    send.mockRejectedValueOnce(
+      new S3ServiceException({
+        name: "PreconditionFailed",
+        message: "Precondition Failed",
+        $fault: "client",
+        $metadata: { httpStatusCode: 412 },
+      })
+    );
+
+    await expect(
+      service.putObject("reports", "reports/existing.txt", Readable.from("data"), "text/plain", 4)
+    ).rejects.toThrow(ObjectAlreadyExistsError);
   });
 
   it("rejects prefix archives that exceed limits before fetching object bodies", async () => {

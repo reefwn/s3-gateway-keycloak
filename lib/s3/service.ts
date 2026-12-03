@@ -6,6 +6,7 @@ import {
   HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
+  S3ServiceException,
   type S3Client
 } from "@aws-sdk/client-s3";
 import { Readable, Transform } from "node:stream";
@@ -44,6 +45,13 @@ export class ObjectTooLargeError extends Error {
   constructor() {
     super("Object exceeds the 500 MiB upload limit");
     this.name = "ObjectTooLargeError";
+  }
+}
+
+export class ObjectAlreadyExistsError extends Error {
+  constructor() {
+    super("An object with this key already exists. Confirm overwrite to replace it.");
+    this.name = "ObjectAlreadyExistsError";
   }
 }
 
@@ -402,16 +410,23 @@ export function createS3Service(input: Readonly<{
         throw new ObjectTooLargeError();
       }
 
-      await input.client.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: safeKey,
-          Body: body as never,
-          ContentType: contentType || "application/octet-stream",
-          ContentLength: contentLength,
-          IfNoneMatch: overwrite ? undefined : "*"
-        })
-      );
+      try {
+        await input.client.send(
+          new PutObjectCommand({
+            Bucket: bucket,
+            Key: safeKey,
+            Body: body as never,
+            ContentType: contentType || "application/octet-stream",
+            ContentLength: contentLength,
+            IfNoneMatch: overwrite ? undefined : "*"
+          })
+        );
+      } catch (error) {
+        if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) {
+          throw new ObjectAlreadyExistsError();
+        }
+        throw error;
+      }
     },
 
     async deleteObject(bucket: string, key: string) {

@@ -166,4 +166,36 @@ describe("GET /api/objects/[bucket]", () => {
     expect(mocks.transferAcquire).toHaveBeenCalledWith({ actorSub: "operator-123", type: "upload", limit: 3 });
     expect(mocks.transferRelease).toHaveBeenCalledExactlyOnceWith("upload-lease");
   });
+
+  it("builds a nested upload key from the listing prefix and object name", async () => {
+    const form = new FormData();
+    form.set("listingPrefix", "reports/2026/Q1/");
+    form.set("objectName", "2026/Q1/report.txt");
+    form.set("file", new File(["report"], "report.txt", { type: "text/plain" }));
+    mocks.service.putObject.mockResolvedValue(undefined);
+
+    const response = await POST(new Request("https://app.test/api/objects/reports", { method: "POST", body: form }), context);
+
+    expect(response.status).toBe(201);
+    expect(mocks.service.putObject).toHaveBeenCalledWith(
+      "reports",
+      "reports/2026/Q1/report.txt",
+      expect.anything(),
+      "text/plain",
+      6,
+      false
+    );
+  });
+
+  it("builds a folder marker from a parent listing prefix and folder name", async () => {
+    const form = new FormData();
+    form.set("action", "create-prefix");
+    form.set("parentPrefix", "reports/2026/");
+    form.set("folderName", "Q1");
+
+    const response = await POST(new Request("https://app.test/api/objects/reports", { method: "POST", body: form }), context);
+
+    expect(response.status).toBe(201);
+    expect(mocks.service.createPrefixMarker).toHaveBeenCalledWith("reports", "reports/2026/Q1");
+  });
 });
