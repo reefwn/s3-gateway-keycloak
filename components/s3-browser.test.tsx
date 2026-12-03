@@ -70,6 +70,15 @@ describe("S3Browser", () => {
     expect(screen.queryByRole("button", { name: "Delete object" })).not.toBeInTheDocument();
   });
 
+  it("disables upload and folder actions while bucket search is active", async () => {
+    const fetchMock = await renderBrowserWithListing("readwrite");
+    fetchMock.mockResolvedValueOnce(jsonResponse({ objects: [{ key: "archive/report.pdf", size: 4 }], truncated: false }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search this bucket" }), { target: { value: "report" } });
+
+    expect(await screen.findByRole("button", { name: "Upload file" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create folder" })).toBeDisabled();
+  });
+
   it("opens focused dialogs for upload and folder creation", async () => {
     vi.stubGlobal(
       "fetch",

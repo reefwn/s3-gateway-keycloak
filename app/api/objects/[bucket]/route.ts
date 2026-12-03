@@ -6,8 +6,37 @@ import { loadConfig } from "@/lib/config";
 import { genericErrorResponse } from "@/lib/http/route";
 import { runAuditedOperation } from "@/lib/operations/with-audit";
 import { assertTrustedMutationOrigin } from "@/lib/security/origin";
+import { assertSafeObjectKey, objectKeyUnderPrefix } from "@/lib/objects/keys";
 import { getS3Service } from "@/lib/s3/client";
 import { transferRepository } from "@/db/transfers";
+
+function resolveUploadKey(form: FormData, file: File): string {
+  const listingPrefix = form.get("listingPrefix");
+  if (typeof listingPrefix === "string") {
+    const objectName = form.get("objectName");
+    const relative = typeof objectName === "string" && objectName.trim() ? objectName.trim() : file.name;
+
+    return objectKeyUnderPrefix(listingPrefix, relative);
+  }
+
+  const key = form.get("key");
+  if (typeof key !== "string") throw new Error("File and key are required");
+
+  return assertSafeObjectKey(key);
+}
+
+function resolveCreatePrefix(form: FormData): string {
+  const parentPrefix = form.get("parentPrefix");
+  const folderName = form.get("folderName");
+  if (typeof parentPrefix === "string" && typeof folderName === "string") {
+    return objectKeyUnderPrefix(parentPrefix, folderName);
+  }
+
+  const prefix = form.get("prefix");
+  if (typeof prefix !== "string") throw new Error("Prefix is required");
+
+  return prefix;
+}
 
 export const runtime = "nodejs";
 
@@ -75,19 +104,29 @@ export async function POST(request: Request, { params }: Context): Promise<Respo
 
     if (action === "create-prefix") {
       const actor = await requireCapability("createPrefix");
-      const prefix = form.get("prefix");
-      if (typeof prefix !== "string") return Response.json({ error: "Prefix is required" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      let markerPrefix: string;
+      try {
+        markerPrefix = resolveCreatePrefix(form);
+      } catch {
+        return Response.json({ error: "Prefix is required" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
       await runAuditedOperation(
-        { audit: auditRepository, context: auditContext(request, actor, "create-prefix", bucket, prefix) },
-        () => getS3Service().createPrefixMarker(bucket, prefix)
+        { audit: auditRepository, context: auditContext(request, actor, "create-prefix", bucket, markerPrefix) },
+        () => getS3Service().createPrefixMarker(bucket, markerPrefix)
       );
       return Response.json({ status: "created" }, { status: 201, headers: { "Cache-Control": "no-store" } });
     }
 
     const actor = await requireCapability("upload");
     const file = form.get("file");
-    const key = form.get("key");
-    if (!(file instanceof File) || typeof key !== "string") return Response.json({ error: "File and key are required" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    if (!(file instanceof File)) return Response.json({ error: "File is required" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+
+    let key: string;
+    try {
+      key = resolveUploadKey(form, file);
+    } catch (error) {
+      return genericErrorResponse(error);
+    }
     const lease = await transferRepository.acquire({ actorSub: actor.sub, type: "upload", limit: config.transferLimit });
     if (!lease.granted) return Response.json({ error: "Upload transfer limit reached" }, { status: 429, headers: { "Cache-Control": "no-store" } });
 

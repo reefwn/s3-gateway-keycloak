@@ -1,6 +1,13 @@
 const CONTROL_CHARACTER = /[\u0000-\u001F\u007F]/;
 const MAX_S3_KEY_BYTES = 1024;
 
+export class InvalidRelativeObjectNameError extends Error {
+  constructor() {
+    super("Object name cannot be empty");
+    this.name = "InvalidRelativeObjectNameError";
+  }
+}
+
 export function assertSafeObjectKey(key: string): string {
   if (key.length === 0) {
     throw new Error("Object key cannot be empty");
@@ -15,6 +22,29 @@ export function assertSafeObjectKey(key: string): string {
   }
 
   return key;
+}
+
+function normalizeListingPrefix(prefix: string): string {
+  if (!prefix) return "";
+  return prefix.endsWith("/") ? prefix : `${prefix}/`;
+}
+
+export function relativeObjectBasename(relativeName: string): string {
+  const trimmed = relativeName.trim().replace(/^\/+/, "");
+  if (!trimmed) throw new InvalidRelativeObjectNameError();
+
+  const base = trimmed.split("/").filter(Boolean).at(-1);
+  if (!base) throw new InvalidRelativeObjectNameError();
+
+  return base;
+}
+
+export function objectKeyUnderPrefix(prefix: string, relativeName: string): string {
+  const basename = relativeObjectBasename(relativeName);
+  const normalizedPrefix = normalizeListingPrefix(prefix);
+  const key = normalizedPrefix ? `${normalizedPrefix}${basename}` : basename;
+
+  return assertSafeObjectKey(key);
 }
 
 export function toPrefixMarkerKey(prefix: string): string {
