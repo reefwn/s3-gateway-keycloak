@@ -80,9 +80,9 @@ tags are multi-architecture manifests for `linux/amd64` and `linux/arm64`:
 docker buildx create --name s3-multiarch --driver docker-container --use 2>/dev/null || docker buildx use s3-multiarch
 docker buildx build --target production \
   --platform linux/amd64,linux/arm64 \
-  -t reefwn/s3-gateway-keycloak:v1.1.4 \
+  -t reefwn/s3-gateway-keycloak:v1.1.5 \
   --push .
-docker buildx imagetools inspect reefwn/s3-gateway-keycloak:v1.1.4
+docker buildx imagetools inspect reefwn/s3-gateway-keycloak:v1.1.5
 sh scripts/verify-production-image.sh
 ```
 
