@@ -9,3 +9,4 @@ coverage
 .impeccable/
 .mcp.json
 .worktrees/
+.playwright-mcp/
