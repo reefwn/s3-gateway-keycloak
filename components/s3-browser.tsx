@@ -110,6 +110,8 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
   const previewUrl = selectedBucket && previewKey && isPreviewableKey(previewKey)
     ? `/api/object-preview/${encodeURIComponent(selectedBucket)}/${previewKey.split("/").map(encodeURIComponent).join("/")}`
     : null;
+  const searchTargetLabel = prefix ? "Search this folder" : "Search this bucket";
+  const searchScopeNoun = prefix ? "folder" : "bucket";
 
   useEffect(() => () => listingRequest.current?.abort(), []);
 
@@ -119,7 +121,9 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
     const controller = new AbortController();
     const timeout = setTimeout(async () => {
       try {
-        const response = await fetch(`/api/objects/${encodeURIComponent(selectedBucket)}?search=${encodeURIComponent(query)}`, { cache: "no-store", signal: controller.signal });
+        const params = new URLSearchParams({ search: query });
+        if (prefix) params.set("prefix", prefix);
+        const response = await fetch(`/api/objects/${encodeURIComponent(selectedBucket)}?${params.toString()}`, { cache: "no-store", signal: controller.signal });
         if (!response.ok) {
           if (!controller.signal.aborted) setStatus("Could not search this bucket. Try again.");
           return;
@@ -139,7 +143,7 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [selectedBucket, searchQuery]);
+  }, [selectedBucket, searchQuery, prefix]);
 
   function changeSearchQuery(value: string) {
     setSearchQuery(value);
@@ -159,6 +163,7 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
     setStatus("");
     try {
       const params = new URLSearchParams({ search: query, searchContinuationToken: searchResult.continuationToken });
+      if (prefix) params.set("prefix", prefix);
       const response = await fetch(`/api/objects/${encodeURIComponent(selectedBucket)}?${params.toString()}`, { cache: "no-store" });
       if (!response.ok) {
         setStatus("Could not search this bucket. Try again.");
@@ -422,11 +427,11 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
 
               <div className="flex flex-col gap-5 p-5 sm:p-6">
                 <section aria-label="Object operations" className="flex flex-col gap-3 border-b border-[#eaeaea] pb-5 lg:flex-row lg:items-center lg:justify-between">
-                  <form aria-label="Search this bucket" className="w-full lg:max-w-xs" onSubmit={(event) => event.preventDefault()} role="search">
-                    <label className="sr-only" htmlFor="object-finder">Search this bucket</label>
+                  <form aria-label={searchTargetLabel} className="w-full lg:max-w-xs" onSubmit={(event) => event.preventDefault()} role="search">
+                    <label className="sr-only" htmlFor="object-finder">{searchTargetLabel}</label>
                     <div className="relative rounded-md border border-[#eaeaea] transition-colors focus-within:border-foreground">
                       <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input className="h-8 border-0 bg-transparent pl-9 pr-2 focus-visible:ring-0" id="object-finder" onChange={(event) => changeSearchQuery(event.target.value)} placeholder="Search this bucket" value={searchQuery} />
+                      <Input className="h-8 border-0 bg-transparent pl-9 pr-2 focus-visible:ring-0" id="object-finder" onChange={(event) => changeSearchQuery(event.target.value)} placeholder={searchTargetLabel} value={searchQuery} />
                     </div>
                   </form>
                   {canWrite && (
@@ -489,7 +494,7 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="font-metadata text-xs uppercase tracking-[0.14em] text-muted-foreground">
-                    {hasSearch && isSearching ? "Searching bucket" : isLoading ? "Loading index" : shownItemCount === 0 ? "0 items" : `Showing ${pageStart}–${pageEnd} of ${shownItemCount} ${shownItemCount === 1 ? "item" : "items"}`}
+                    {hasSearch && isSearching ? `Searching ${searchScopeNoun}` : isLoading ? "Loading index" : shownItemCount === 0 ? "0 items" : `Showing ${pageStart}–${pageEnd} of ${shownItemCount} ${shownItemCount === 1 ? "item" : "items"}`}
                   </p>
                   <div className="flex items-center gap-2">
                     {prefix && <Button onClick={() => browse(selectedBucket, parentPrefix(prefix))} size="sm" variant="ghost"><ChevronLeftIcon className="size-3.5" />Parent</Button>}
@@ -503,7 +508,7 @@ export function S3Browser({ actor, buckets }: Readonly<{ actor: Actor; buckets: 
                   <div className="flex flex-wrap items-center gap-3">
                     <p className="text-sm text-muted-foreground" role="status">
                       {shownItemCount === 0 && !searchScanExhausted
-                        ? "No matches in the scanned portion yet. Continue searching the bucket."
+                        ? `No matches in the scanned portion yet. Continue searching this ${searchScopeNoun}.`
                         : "Search results are partial. Continue scanning or refine your search."}
                     </p>
                     <Button disabled={isSearching} onClick={loadMoreSearchResults} size="sm" type="button" variant="outline">Continue search</Button>

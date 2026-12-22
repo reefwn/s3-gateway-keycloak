@@ -72,11 +72,19 @@ describe("GET /api/objects/[bucket]", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     await expect(response.json()).resolves.toMatchObject({ objects: [{ key: "2026/report.pdf" }], truncated: false });
     expect(mocks.requireCapability).toHaveBeenCalledWith("list");
-    expect(mocks.service.searchObjects).toHaveBeenCalledWith("reports", "report", undefined);
+    expect(mocks.service.searchObjects).toHaveBeenCalledWith("reports", "report", "", undefined);
     expect(mocks.runAuditedOperation).toHaveBeenCalledWith(
       expect.objectContaining({ context: expect.objectContaining({ action: "search-objects", bucket: "reports", prefix: "report" }) }),
       expect.any(Function)
     );
+  });
+
+  it("passes the listing prefix into object search", async () => {
+    mocks.service.searchObjects.mockResolvedValue({ objects: [], truncated: false });
+
+    await GET(new Request("https://app.test/api/objects/reports?search=report&prefix=archive%2F"), context);
+
+    expect(mocks.service.searchObjects).toHaveBeenCalledWith("reports", "report", "archive/", undefined);
   });
 
   it("keeps a prefix listing when search is absent", async () => {

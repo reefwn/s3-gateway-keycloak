@@ -149,6 +149,23 @@ describe("S3 service", () => {
     expect(archive.objectCount).toBe(2);
   });
 
+  it("limits list scans to the provided prefix", async () => {
+    const bounded = createS3Service({
+      client: { send },
+      allowedBuckets: ["reports"],
+      objectMaxBytes: 1,
+      searchMaxResults: 5,
+      searchMaxPages: 1
+    });
+    send.mockResolvedValueOnce({ Contents: [{ Key: "archive/2026/report.pdf", Size: 4 }] });
+
+    await expect(bounded.searchObjects("reports", "report", "archive/")).resolves.toMatchObject({
+      objects: [{ key: "archive/2026/report.pdf", size: 4 }],
+      truncated: false,
+    });
+    expect((send.mock.calls[0][0] as ListObjectsV2Command).input).toMatchObject({ Prefix: "archive/" });
+  });
+
   it("searches full keys across pages case-insensitively and flags a page bound", async () => {
     const bounded = createS3Service({
       client: { send },
