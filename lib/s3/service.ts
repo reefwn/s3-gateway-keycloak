@@ -318,7 +318,12 @@ export function createS3Service(input: Readonly<{
       };
     },
 
-    async searchObjects(bucket: string, query: string, startContinuationToken?: string): Promise<OperatorSearchResult> {
+    async searchObjects(
+      bucket: string,
+      query: string,
+      prefix = "",
+      startContinuationToken?: string
+    ): Promise<OperatorSearchResult> {
       assertAllowedBucket(bucket);
       const normalizedQuery = query.trim().toLocaleLowerCase();
       if (!normalizedQuery) throw new Error("Search query is required");
@@ -331,7 +336,11 @@ export function createS3Service(input: Readonly<{
 
       do {
         const page = await input.client.send(
-          new ListObjectsV2Command({ Bucket: bucket, ContinuationToken: continuationToken })
+          new ListObjectsV2Command({
+            Bucket: bucket,
+            ...(prefix ? { Prefix: prefix } : {}),
+            ContinuationToken: continuationToken
+          })
         );
         pagesRead += 1;
 

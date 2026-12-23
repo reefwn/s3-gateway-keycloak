@@ -309,7 +309,19 @@ describe("S3Browser", () => {
     expect(screen.getByText("No folders or objects match this view.")).toBeInTheDocument();
   });
 
-  it("searches the whole selected bucket and navigates to a result's containing path", async () => {
+  it("includes the open prefix in search requests", async () => {
+    const fetchMock = await renderBrowserWithListing();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ objects: [{ key: "archive/readme.txt", size: 1 }], prefixes: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "archive/" }));
+    await screen.findByRole("link", { name: "readme.txt" });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ objects: [], truncated: false }));
+    vi.useFakeTimers();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search this folder" }), { target: { value: "read" } });
+    await act(async () => { vi.advanceTimersByTime(300); });
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/objects/reports?search=read&prefix=archive%2F", expect.anything());
+  });
+
+  it("scopes search to the current prefix and navigates to a result's containing path", async () => {
     const fetchMock = await renderBrowserWithListing();
     fetchMock.mockResolvedValueOnce(jsonResponse({ objects: [{ key: "archive/2026/report.pdf", size: 4 }], truncated: true }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search this bucket" }), { target: { value: "report" } });
@@ -321,7 +333,7 @@ describe("S3Browser", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ objects: [{ key: "archive/2026/report.pdf", size: 4 }], prefixes: [] }));
     fireEvent.click(openPath);
     expect(fetchMock).toHaveBeenLastCalledWith("/api/objects/reports?prefix=archive%2F2026%2F", expect.anything());
-    expect(screen.getByRole("textbox", { name: "Search this bucket" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Search this folder" })).toHaveValue("");
     expect(screen.queryByRole("complementary", { name: "Selected items" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Search results are partial/i)).not.toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "report.pdf" })).toBeInTheDocument();
